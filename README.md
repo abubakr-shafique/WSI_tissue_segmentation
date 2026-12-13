@@ -1,56 +1,60 @@
-# H&E Tissue Segmentation
+# H&E Slide Tissue Segmentation
 
-A command-line tool for segmenting tissue regions from H&E-stained whole-slide images (WSI). It supports two segmentation methods:
+A command-line tool for segmenting tissue regions in H&E-stained whole-slide images (WSI, `.svs` format). Generates a low-resolution thumbnail and a corresponding binary tissue/background mask for every slide in a directory.
 
-- **OTSU** — classical Otsu thresholding on a grayscale, Gaussian-blurred slide thumbnail
-- **UNET** — a MobileNet-based U-Net (via `segmentation_models` + TensorFlow/Keras) that segments the thumbnail patch-by-patch with contextual padding
+Two segmentation methods are supported:
 
-For each slide, the tool saves a binary tissue mask (`.png`) and the corresponding thumbnail (`.jpg`).
+| Method | `--seg_method` | Description |
+|---|---|---|
+| Otsu thresholding | `OTSU` | Classic Otsu binarization on the grayscale, Gaussian-blurred thumbnail. Fast, no deep learning required. |
+| U-Net (deep learning) | `UNET` | Patch-wise segmentation with a MobileNet U-Net (via [segmentation-models](https://github.com/qubvel/segmentation_models)). Requires pretrained model weights. |
 
-## Features
+## Outputs
 
-- Works directly on `.svs` whole-slide images via OpenSlide
-- Optional CLAHE-based color/contrast normalization on thumbnails
-- Patch-wise U-Net inference with white-padded context to reduce border artifacts
-- Automatic skip of slides whose masks already exist (resumable runs)
-- Reproducible runs via a configurable random seed
+For each slide `slide_name.svs`, the tool writes:
+
+- `thumbnails/slide_name_thumb.jpg` — RGB thumbnail of the slide (saved for every processed slide)
+- `tissue_mask_<METHOD>/slide_name_mask.png` — binary mask (255 = tissue, 0 = background), aligned with the thumbnail
+
+Slides whose mask already exists are **skipped**, so the script can be safely re-run to resume an interrupted batch.
 
 ## Installation
 
-### 1. Install the OpenSlide system library
+### 1. System dependency: OpenSlide
 
-OpenSlide is a system-level dependency required by `openslide-python`.
+OpenSlide is a C library required by the `openslide-python` binding (Python wheels do not bundle it):
 
-**Ubuntu / Debian:**
 ```bash
-sudo apt-get update
-sudo apt-get install openslide-tools libopenslide0
-```
+# Ubuntu / Debian
+sudo apt-get install openslide-tools
 
-**macOS:**
-```bash
+# macOS (Homebrew)
 brew install openslide
+
+# Windows
+# Download the binaries from https://openslide.org/download/
+# and add the `bin` folder to your PATH.
 ```
 
-**Windows:** Download the prebuilt binaries from the [OpenSlide releases page](https://openslide.org/download/), extract them, and add the `bin` folder to your system `PATH`.
+### 2. Python environment
 
-### 2. Install Python dependencies
-
-Python 3.8+ is recommended:
+Python 3.8–3.10 is recommended (TensorFlow 2.x requirement):
 
 ```bash
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 3. (UNET only) Provide model weights
+### 3. U-Net weights (only for `--seg_method UNET`)
 
-The script defaults to loading weights from:
+Place the pretrained weights file at:
 
 ```
-UNET_Weights/unet_mobilenet_50ep_Final_Dataset_Augment_Npp_Loss_snsp.h5
+./UNET_Weights/unet_mobilenet_50ep_Final_Dataset_Augment_Npp_Loss_snsp.h5
 ```
 
-Either place your trained `.h5` weights at that path, or pass your own via `--UNET_weights`.
+or point `--UNET_weights` to wherever the file is located.
 
 ## Usage
 
@@ -59,65 +63,65 @@ python HE_slide_tissue_segmentation.py \
     --data_dir /path/to/slides \
     --output_dir /path/to/outputs \
     --seg_method OTSU \
-    --thumbnail_size 1024 \
-    --seed 8
+    --color_norm False \
+    --thumbnail_size 1024
+```
+
+Minimal run with defaults:
+
+```bash
+python HE_slide_tissue_segmentation.py --data_dir /path/to/slides
 ```
 
 ### Arguments
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `--data_dir` | str | `""` | Path to the directory containing `.svs` slides |
-| `--output_dir` | str | current working directory | Path where outputs are saved |
-| `--seg_method` | str | `OTSU` | Segmentation method: `OTSU` or `UNET` |
-| `--UNET_weights` | str | `./UNET_Weights/unet_mobilenet_50ep_Final_Dataset_Augment_Npp_Loss_snsp.h5` | Path to the U-Net `.h5` weights file |
-| `--color_norm` | str | `False` | Enable (`True`) CLAHE-based color normalization |
-| `--thumbnail_size` | int | `1024` | Maximum dimension of the slide thumbnail used for segmentation |
-| `--seed` | int | `8` | Random seed for reproducibility |
+| `--data_dir` | str | `""` | Directory containing `.svs` whole-slide images. **Required.** |
+| `--output_dir` | str | current directory | Root directory for the `thumbnails/` and `tissue_mask_<METHOD>/` outputs. |
+| `--seg_method` | str | `OTSU` | Segmentation method: `OTSU` or `UNET`. |
+| `--UNET_weights` | str | `./UNET_Weights/unet_mobilenet_50ep_Final_Dataset_Augment_Npp_Loss_snsp.h5` | Path to the `.h5` U-Net weight file. |
+| `--color_norm` | str | `False` | `True` / `False`. Apply CLAHE contrast enhancement (on the L channel of the Lab image) before segmentation. |
+| `--thumbnail_size` | int | `1024` | Maximum thumbnail dimension (pixels). |
+| `--seed` | int | `8` | Random seed for reproducibility. |
 
 ### Examples
 
-**Otsu segmentation (fast, no model weights needed):**
-```bash
-python HE_slide_tissue_segmentation.py --data_dir data/slides --seg_method OTSU
-```
+Fast classical segmentation:
 
-**U-Net segmentation with custom weights:**
 ```bash
 python HE_slide_tissue_segmentation.py \
-    --data_dir data/slides \
+    --data_dir ./data/slides \
+    --output_dir ./results \
+    --seg_method OTSU
+```
+
+Deep-learning segmentation with contrast enhancement:
+
+```bash
+python HE_slide_tissue_segmentation.py \
+    --data_dir ./data/slides \
+    --output_dir ./results \
     --seg_method UNET \
-    --UNET_weights UNET_Weights/my_unet_model.h5
+    --UNET_weights ./UNET_Weights/unet_mobilenet_50ep_Final_Dataset_Augment_Npp_Loss_snsp.h5 \
+    --color_norm True
 ```
 
-## Output Structure
+## How it works
 
-```
-output_dir/
-├── tissue_mask_OTSU/            (or tissue_mask_UNET/)
-│   ├── slide1_mask.png          # Binary tissue mask
-│   ├── slide1_thumb.jpg         # Slide thumbnail (.jpg)
-│   └── ...
-└── thumbnails/                  # Created (reserved for thumbnail exports)
-```
-
-Masks are white (255) on tissue and black (0) on background, at the thumbnail resolution.
-
-## How It Works
-
-### OTSU
-Converts the thumbnail to grayscale, applies a 5x5 Gaussian blur, and thresholds it with Otsu's method. The result is inverted so tissue is foreground.
-
-### UNET
-1. The thumbnail is read from the slide and padded to a multiple of the patch size (256 px).
-2. Each 256 px patch is extracted together with a 384 px border of surrounding context (total 1024 px network input), matching the model's expected input.
-3. The MobileNet U-Net predicts a per-pixel tissue probability for the padded patch; only the central 256 px region is kept.
-4. Patches are stitched back together, then binarized with Otsu thresholding.
-
-This context-padding strategy improves predictions at patch borders, which are otherwise unreliable.
+1. **Thumbnail extraction** — openslide reads a `thumbnail_size` x `thumbnail_size` RGB thumbnail of each `.svs` slide.
+2. **Optional color normalization** — CLAHE is applied to the lightness channel (Lab color space) to enhance contrast.
+3. **Segmentation**:
+   - **OTSU** — grayscale conversion, 5x5 Gaussian blur, then Otsu thresholding; the mask is inverted so tissue = 255.
+   - **UNET** — the thumbnail is padded to a multiple of 256, split into 256 px patches, each padded with context up to 1024 px (the network input size) to improve border quality. The MobileNet U-Net predicts each patch; patches are mosaicked back together, then binarized with Otsu thresholding on the probability map.
+4. **Saving** — the thumbnail and the binary mask are written as JPEG and PNG respectively.
 
 ## Notes
 
-- Only `.svs` files are processed; to support other formats (e.g., `.ndpi`, `.tiff`), extend the `extensions` list in the script.
-- `SM_FRAMEWORK` is set to `tf.keras` automatically, so `segmentation_models` runs on TensorFlow.
-- U-Net inference runs patch-by-patch and can be slow on CPU; a GPU with CUDA-enabled TensorFlow is recommended for large batches.
+- Only `.svs` files in `--data_dir` are processed (see the `extensions` list in the script to add other formats).
+- The U-Net path loads TensorFlow and the model weights at import time even when `--seg_method OTSU` is used; ensure the weights file path is valid or adjust the script if you run OTSU only.
+- GPU is used automatically if TensorFlow detects one.
+
+## Requirements
+
+See `requirements.txt`. Core dependencies: `openslide-python`, `opencv-python`, `tensorflow`, `segmentation-models`, `scikit-image`, `Pillow`, `numpy`, `tqdm`.
